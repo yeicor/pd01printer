@@ -5,6 +5,15 @@
  * Lazily loads pdf.js only when needed to keep bundle size small.
  */
 
+import { PRINTER_DPI } from "./transform";
+
+/**
+ * PDF points are 1/72 inch. Rendering at this scale makes one image pixel
+ * equal one printer dot, so a PDF page keeps its real-world dimensions when
+ * printed at 100%.
+ */
+export const PDF_SCALE_FOR_PRINTER = PRINTER_DPI / 72;
+
 export interface PDFPageInfo {
   pageNumber: number;
   width: number;
@@ -17,7 +26,10 @@ export interface PDFDocumentInfo {
 }
 
 export interface PDFRenderOptions {
-  /** Scale factor for rendering (higher = more detail, default: 2.0) */
+  /**
+   * Scale factor for rendering (higher = more detail).
+   * Defaults to PDF_SCALE_FOR_PRINTER so pixels map 1:1 to printer dots.
+   */
   scale?: number;
   /** Page number to render (1-indexed, default: 1) */
   page?: number;
@@ -108,7 +120,7 @@ export async function renderPDFPage(
   file: File,
   options: PDFRenderOptions = {},
 ): Promise<HTMLImageElement> {
-  const { scale = 2.0, page = 1 } = options;
+  const { scale = PDF_SCALE_FOR_PRINTER, page = 1 } = options;
 
   const lib = await loadPdfJs();
   const arrayBuffer = await file.arrayBuffer();
@@ -125,10 +137,11 @@ export async function renderPDFPage(
   const pdfPage = await doc.getPage(page);
   const viewport = pdfPage.getViewport({ scale });
 
-  // Create canvas for rendering
+  // Create canvas for rendering. Round to whole pixels so the raster size
+  // matches the physical size as closely as possible at printer DPI.
   const canvas = document.createElement("canvas");
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
 
   const ctx = canvas.getContext("2d")!;
 

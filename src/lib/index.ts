@@ -62,16 +62,23 @@ export {
   calculateScaleForStrips,
   extractRegion,
   trimWhitespace,
+  calculateTrimmedCrop,
+  renderTransformedImage,
+  rotateCropRect,
   analyzeFeatureSize,
   calculateOptimalStripCount,
+  getTransformedDimensions,
   pixelsToCm,
   cmToPixels,
   getDimensionsInfo,
   PRINTER_DPI,
+  PRINTER_WIDTH_MM,
+  PRINTER_ROLL_WIDTH_MM,
 } from "./image/transform";
 export type {
   Rect,
   TransformOptions,
+  TrimOptions,
   FeatureAnalysis,
 } from "./image/transform";
 
@@ -82,6 +89,7 @@ export {
   renderPDFPage,
   renderAllPDFPages,
   isPDFJSLoaded,
+  PDF_SCALE_FOR_PRINTER,
 } from "./image/pdf";
 export type {
   PDFPageInfo,

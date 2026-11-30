@@ -112,9 +112,9 @@ The number of strips updates automatically as you adjust the scale.
 ### Understanding Dimensions
 
 All dimensions are shown in both pixels and centimeters:
-- **Printer Width**: 384px = 4.9cm (at 200 DPI)
-- **Output Size**: Shows final printed dimensions
-- **Strip Width**: Individual strip measurements
+- **Printer Width**: 384px = 48mm printable (203.2 DPI); the paper roll is 56mm wide
+- **Content Size**: Physical size of the image at the selected scale
+- **Paper Size**: Total strip area used, including padding to complete strips
 
 ### Preview Navigation
 
@@ -145,8 +145,8 @@ All dimensions are shown in both pixels and centimeters:
 
 Simply drag & drop a PDF file or select it from the file picker:
 - All pages are automatically imported as separate images
-- PDFs are rendered at 2x scale for high quality
-- Each page gets automatic feature detection and scaling
+- PDFs are rendered at the printer's native resolution, preserving their real physical size at 100% scale
+- Each page starts at 100%, so its real-world dimensions are preserved
 - Each page can be printed independently
 
 ### Printing Tips
@@ -200,8 +200,8 @@ pd01printer/
 
 | Property | Value |
 |----------|-------|
-| Paper Width | 384 dots (4.9cm at 200 DPI) |
-| Resolution | 200 DPI |
+| Paper Width | 384 dots (48mm printable, 56mm roll) |
+| Resolution | 203.2 DPI (8 dots/mm) |
 | Bytes per Line | 48 |
 | Bit Order | LSB first |
 | Black Pixel | 1 (burn) |

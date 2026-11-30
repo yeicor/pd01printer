@@ -36,7 +36,7 @@ export interface ImageItem {
   }[];
   /** Transform options for this image */
   transform?: TransformOptions;
-  /** Crop region in original image coordinates */
+  /** Crop region in currently rotated image coordinates */
   crop?: Rect;
   /** Scale factor for the image */
   scale?: number;

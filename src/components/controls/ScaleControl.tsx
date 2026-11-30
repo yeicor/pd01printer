@@ -12,7 +12,10 @@ import { useStore, useSelectedImage } from "../../store";
 import {
   calculateStripCount,
   calculateScaleForStrips,
+  getTransformedDimensions,
+  renderTransformedImage,
 } from "../../lib/image/transform";
+import { loadImageFromURL } from "../../lib/image/processor";
 import { analyzeFeatureSizeHeuristic } from "../../utils";
 
 export function ScaleControl() {
@@ -25,13 +28,13 @@ export function ScaleControl() {
   const currentScale = selectedImage.scale || 1.0;
   const transform = selectedImage.transform || {};
 
-  // Use crop dimensions if available, otherwise use original dimensions
-  // Account for rotation: 90° and 270° swap width/height
-  const baseWidth = selectedImage.crop?.width || selectedImage.width;
-  const baseHeight = selectedImage.crop?.height || selectedImage.height;
-  const isRotated90or270 =
-    transform.rotation === 90 || transform.rotation === 270;
-  const effectiveWidth = isRotated90or270 ? baseHeight : baseWidth;
+  // Crop rects are stored in rotated coordinates, so use them as-is. Only
+  // swap the source dimensions when there is no crop and rotation is 90°/270°.
+  const effectiveWidth = getTransformedDimensions(
+    selectedImage.width,
+    selectedImage.height,
+    { rotation: transform.rotation, crop: selectedImage.crop },
+  ).width;
 
   const stripCount = calculateStripCount(effectiveWidth, currentScale);
   const scalePercent = Math.round(currentScale * 100);
@@ -42,23 +45,17 @@ export function ScaleControl() {
     scale: calculateScaleForStrips(effectiveWidth, strips),
   }));
 
-  // Reset scale to optimal based on feature detection
+  // Reset scale to optimal based on feature detection of the transformed
+  // element (rotation/crop/flips included), not the original image.
   const handleResetScale = async () => {
     try {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error("Failed to load image"));
-        img.src = selectedImage.originalUrl;
+      const img = await loadImageFromURL(selectedImage.originalUrl);
+      const imageData = await renderTransformedImage(img, {
+        rotation: transform.rotation,
+        crop: selectedImage.crop,
+        flipH: transform.flipH,
+        flipV: transform.flipV,
       });
-
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width;
-      canvas.height = img.height;
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(img, 0, 0);
-      const imageData = ctx.getImageData(0, 0, img.width, img.height);
       const { recommendedScale } = analyzeFeatureSizeHeuristic(imageData);
       setImageScale(selectedImage.id, recommendedScale);
       showToast(

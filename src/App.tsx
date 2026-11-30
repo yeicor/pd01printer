@@ -37,8 +37,11 @@ import {
   PrintControls,
   ImagePreview,
 } from "./components";
-import { getPrinterWidthCm } from "./lib/image/splitter";
-import { PRINTER_DPI } from "./lib/image/transform";
+import {
+  PRINTER_DPI,
+  PRINTER_ROLL_WIDTH_MM,
+  PRINTER_WIDTH_MM,
+} from "./lib/image/transform";
 
 /**
  * Main App Component
@@ -106,8 +109,8 @@ export default function App() {
           <div className="flex items-center justify-between text-xs text-slate-500">
             <p>PD01 Label Printer</p>
             <p>
-              {PRINTER_WIDTH}px • {getPrinterWidthCm().toFixed(1)}cm •{" "}
-              {PRINTER_DPI}DPI
+              {PRINTER_WIDTH}px • {PRINTER_WIDTH_MM}mm printable /{" "}
+              {PRINTER_ROLL_WIDTH_MM}mm roll • {PRINTER_DPI.toFixed(1)} DPI
             </p>
           </div>
         </div>

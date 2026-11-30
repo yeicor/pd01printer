@@ -32,6 +32,8 @@ import {
 import {
   transformImage,
   calculateStripCount,
+  getTransformedDimensions,
+  pixelsToCm,
   PRINTER_DPI,
 } from "../../lib/image/transform";
 import { DpiCalibrationDialog } from "../common/DpiCalibrationDialog";
@@ -197,12 +199,14 @@ export function ImagePreview() {
     const imageCrop = selectedImage.crop;
     const imageId = selectedImage.id;
 
-    // Use effective dimensions (after crop and rotation) for calculations
-    const baseWidth = imageCrop?.width || selectedImage.width;
-    const baseHeight = imageCrop?.height || selectedImage.height;
-    const isRotated90or270 =
-      imageTransform.rotation === 90 || imageTransform.rotation === 270;
-    const effectiveWidth = isRotated90or270 ? baseHeight : baseWidth;
+    // Use effective dimensions (after crop and rotation) for calculations.
+    // Crop rects are already stored in rotated coordinates, so they must not
+    // be swapped again when rotation is 90° or 270°.
+    const effectiveWidth = getTransformedDimensions(
+      selectedImage.width,
+      selectedImage.height,
+      { rotation: imageTransform.rotation, crop: imageCrop },
+    ).width;
 
     const processAsync = async () => {
       setIsProcessing(true);
@@ -425,6 +429,25 @@ export function ImagePreview() {
     );
   }
 
+  // Physical size of the printed content, excluding the white padding added
+  // to fill complete printer-width strips. For PDFs rendered at printer DPI
+  // this matches the page's original dimensions.
+  const transformedSize = getTransformedDimensions(
+    selectedImage.width,
+    selectedImage.height,
+    {
+      rotation: selectedImage.transform?.rotation,
+      crop: selectedImage.crop,
+    },
+  );
+  const contentScale = selectedImage.scale || 1.0;
+  const contentWidthCm = pixelsToCm(
+    Math.round(transformedSize.width * contentScale),
+  );
+  const contentHeightCm = pixelsToCm(
+    Math.round(transformedSize.height * contentScale),
+  );
+
   return (
     <div className="card h-full flex flex-col min-h-[500px]">
       <div className="card-header flex-wrap gap-2">
@@ -616,17 +639,14 @@ export function ImagePreview() {
             {splitResult.totalStrips}× strips
           </span>
           <span>
+            Content: {formatDimensions(contentWidthCm, contentHeightCm)}
+          </span>
+          <span>
+            Paper:{" "}
             {formatDimensions(
               splitResult.totalDimensions.widthCm,
               splitResult.totalDimensions.heightCm,
             )}
-          </span>
-          <span>
-            Paper:{" "}
-            {(splitResult.stripSize.heightCm * splitResult.totalStrips).toFixed(
-              1,
-            )}{" "}
-            cm
           </span>
         </div>
       )}
