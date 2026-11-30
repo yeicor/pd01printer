@@ -21,11 +21,20 @@ import {
   X,
 } from "lucide-react";
 import { useStore, useSelectedImage } from "../../store";
-import { trimWhitespace } from "../../lib/image/transform";
+import {
+  calculateTrimmedCrop,
+  rotateCropRect,
+} from "../../lib/image/transform";
+import { loadImageFromURL } from "../../lib/image/processor";
 
 export function TransformControls() {
   const selectedImage = useSelectedImage();
-  const { setImageTransform, setImageCrop, showToast } = useStore();
+  const {
+    setImageTransform,
+    setImageCrop,
+    processingOptions,
+    showToast,
+  } = useStore();
   const [expanded, setExpanded] = useState(false);
   const [isDragging, setIsDragging] = useState<string | null>(null);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
@@ -91,6 +100,21 @@ export function TransformControls() {
     const current = transform.rotation || 0;
     const next = ((current + 90) % 360) as 0 | 90 | 180 | 270;
     setImageTransform(selectedImage.id, { rotation: next });
+
+    // Crop rects are stored in rotated coordinates, so rotate an existing
+    // crop along with the image to keep it over the same content.
+    if (selectedImage.crop) {
+      setImageCrop(
+        selectedImage.id,
+        rotateCropRect(
+          selectedImage.crop,
+          current,
+          next,
+          selectedImage.width,
+          selectedImage.height,
+        ),
+      );
+    }
   };
 
   const handleFlipH = () => {
@@ -103,24 +127,24 @@ export function TransformControls() {
 
   const handleTrimWhitespace = async () => {
     try {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error("Failed to load image"));
-        img.src = selectedImage.originalUrl;
+      const img = await loadImageFromURL(selectedImage.originalUrl);
+
+      // Trim the element after rotation/crop/flips, not the original image.
+      // This keeps the detected bounds in the same coordinate space as the
+      // crop used by the preview and print pipeline.
+      const trimmed = await calculateTrimmedCrop(img, {
+        rotation: transform.rotation,
+        crop: selectedImage.crop,
+        flipH: transform.flipH,
+        flipV: transform.flipV,
+        processing: processingOptions,
       });
 
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width;
-      canvas.height = img.height;
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(img, 0, 0);
-      const imageData = ctx.getImageData(0, 0, img.width, img.height);
-
-      const { trimmed } = trimWhitespace(imageData);
       setImageCrop(selectedImage.id, trimmed);
-      showToast("success", "Whitespace trimmed");
+      showToast(
+        "success",
+        `Whitespace trimmed (${trimmed.width}×${trimmed.height})`,
+      );
     } catch {
       showToast("error", "Failed to trim whitespace");
     }

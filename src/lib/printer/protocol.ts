@@ -5,7 +5,8 @@
  * [0x51] [0x78] [CMD] [0x00] [LEN_LO] [LEN_HI] [DATA...] [CRC8] [0xFF]
  */
 
-// Paper width: 384 dots (58mm at 200 DPI)
+// Print head: 384 dots across 48mm (203.2 DPI). The paper roll is 56mm wide,
+// leaving 8mm of the roll unprintable.
 export const PRINTER_WIDTH = 384;
 export const BYTES_PER_LINE = PRINTER_WIDTH / 8; // 48 bytes
 

@@ -35,7 +35,9 @@ export function ImageUpload() {
             );
 
             for (let page = 1; page <= pdfInfo.numPages; page++) {
-              const img = await renderPDFPage(file, { page, scale: 2.0 });
+              // Rendered at printer DPI by default, so a 100% scale prints
+              // the page at its real physical dimensions.
+              const img = await renderPDFPage(file, { page });
               const id = `pdf-${Date.now()}-${page}-${Math.random().toString(36).substr(2, 9)}`;
 
               const canvas = document.createElement("canvas");
@@ -44,23 +46,13 @@ export function ImageUpload() {
               const ctx = canvas.getContext("2d")!;
               ctx.drawImage(img, 0, 0);
 
-              // Analyze feature size for initial scale
-              const imageData = ctx.getImageData(
-                0,
-                0,
-                canvas.width,
-                canvas.height,
-              );
-              const { recommendedScale } =
-                analyzeFeatureSizeHeuristic(imageData);
-
               const imageItem: ImageItem = {
                 id,
                 name: `${file.name} (page ${page})`,
                 originalUrl: canvas.toDataURL(),
                 width: img.width,
                 height: img.height,
-                scale: recommendedScale,
+                scale: 1.0,
                 isPdf: true,
                 pdfPage: page,
               };

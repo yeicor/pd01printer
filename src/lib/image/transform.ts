@@ -9,6 +9,7 @@
  */
 
 import { PRINTER_WIDTH } from "../printer/protocol";
+import { processImage, type ProcessingOptions } from "./processor";
 
 export interface Rect {
   x: number;
@@ -20,7 +21,10 @@ export interface Rect {
 export interface TransformOptions {
   /** Scale factor (1.0 = original size) */
   scale?: number;
-  /** Crop region in original image coordinates */
+  /**
+   * Crop region in rotated image coordinates (after rotation, before flips).
+   * This matches the coordinate space used by the interactive crop editor.
+   */
   crop?: Rect;
   /** Target width after transform (default: PRINTER_WIDTH) */
   targetWidth?: number;
@@ -30,6 +34,29 @@ export interface TransformOptions {
   flipH?: boolean;
   /** Flip vertically */
   flipV?: boolean;
+}
+
+export interface TrimOptions {
+  /** Rotation to apply before detecting content bounds */
+  rotation?: 0 | 90 | 180 | 270;
+  /**
+   * Existing crop in rotated image coordinates. When provided, trimming is
+   * performed inside this region and the returned rect stays in the same
+   * coordinate space.
+   */
+  crop?: Rect;
+  /** Apply a horizontal flip before detecting content bounds */
+  flipH?: boolean;
+  /** Apply a vertical flip before detecting content bounds */
+  flipV?: boolean;
+  /**
+   * Processing settings to apply before detecting content bounds. This makes
+   * trimming match what the printer will actually burn (for example, inverted
+   * or brightness-adjusted images).
+   */
+  processing?: ProcessingOptions;
+  /** Luminance threshold (pixels darker than this count as content) */
+  threshold?: number;
 }
 
 export interface FeatureAnalysis {
@@ -53,21 +80,122 @@ const DEFAULT_TRANSFORM: Required<Omit<TransformOptions, "crop">> = {
   flipV: false,
 };
 
-// Printer DPI for size calculations
-export const PRINTER_DPI = 200;
+/**
+ * Physical dimensions of the print head.
+ *
+ * The printer has 384 dots across a 48 mm printable width (8 dots/mm, or
+ * 203.2 DPI). The paper roll itself is 56 mm wide, so 8 mm is unprintable.
+ */
+export const PRINTER_WIDTH_MM = 48;
+export const PRINTER_ROLL_WIDTH_MM = 56;
+export const PRINTER_DPI = (PRINTER_WIDTH / PRINTER_WIDTH_MM) * 25.4;
 
 /**
- * Convert pixels to centimeters at printer DPI
+ * Convert pixels to centimeters at the printer's actual dot pitch
  */
 export function pixelsToCm(pixels: number): number {
-  return (pixels / PRINTER_DPI) * 2.54;
+  return (pixels * PRINTER_WIDTH_MM) / PRINTER_WIDTH / 10;
 }
 
 /**
- * Convert centimeters to pixels at printer DPI
+ * Convert centimeters to pixels at the printer's actual dot pitch
  */
 export function cmToPixels(cm: number): number {
-  return (cm / 2.54) * PRINTER_DPI;
+  return (cm * 10 * PRINTER_WIDTH) / PRINTER_WIDTH_MM;
+}
+
+/**
+ * Get the width/height of an image after rotation and crop, ignoring flips
+ * (which do not change the dimensions).
+ */
+export function getTransformedDimensions(
+  width: number,
+  height: number,
+  options: Pick<TransformOptions, "rotation" | "crop"> = {},
+): { width: number; height: number } {
+  if (options.crop) {
+    return { width: options.crop.width, height: options.crop.height };
+  }
+
+  const rotated = options.rotation === 90 || options.rotation === 270;
+  return rotated ? { width: height, height: width } : { width, height };
+}
+
+/**
+ * Keep a crop rect aligned with the image when the rotation changes.
+ *
+ * Crop rects always live in the currently rotated image space. Rotating the
+ * image therefore requires rotating the rect as well, otherwise a trimmed
+ * crop would suddenly point at a different part of the image.
+ */
+export function rotateCropRect(
+  crop: Rect,
+  from: 0 | 90 | 180 | 270,
+  to: 0 | 90 | 180 | 270,
+  sourceWidth: number,
+  sourceHeight: number,
+): Rect {
+  if (from === to) {
+    return crop;
+  }
+
+  // Map the crop back to unrotated image coordinates.
+  let base: Rect;
+  switch (from) {
+    case 90:
+      base = {
+        x: crop.y,
+        y: sourceHeight - crop.x - crop.width,
+        width: crop.height,
+        height: crop.width,
+      };
+      break;
+    case 180:
+      base = {
+        x: sourceWidth - crop.x - crop.width,
+        y: sourceHeight - crop.y - crop.height,
+        width: crop.width,
+        height: crop.height,
+      };
+      break;
+    case 270:
+      base = {
+        x: sourceWidth - crop.y - crop.height,
+        y: crop.x,
+        width: crop.height,
+        height: crop.width,
+      };
+      break;
+    default:
+      base = crop;
+  }
+
+  // Map it forward into the new rotation.
+  switch (to) {
+    case 90:
+      return {
+        x: sourceHeight - base.y - base.height,
+        y: base.x,
+        width: base.height,
+        height: base.width,
+      };
+    case 180:
+      return {
+        x: sourceWidth - base.x - base.width,
+        y: sourceHeight - base.y - base.height,
+        width: base.width,
+        height: base.height,
+      };
+    case 270:
+      return {
+        x: base.y,
+        y: sourceWidth - base.x - base.width,
+        width: base.height,
+        height: base.width,
+      };
+    default:
+      return base;
+  }
 }
 
 /**
@@ -112,6 +240,35 @@ export async function transformImage(
   // This allows precise scaling while still fitting strip boundaries.
   if (opts.targetWidth && canvas.width < opts.targetWidth) {
     canvas = padCanvasToWidth(canvas, opts.targetWidth);
+  }
+
+  const ctx = canvas.getContext("2d")!;
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+/**
+ * Render the geometric part of a transform without scaling or padding.
+ *
+ * The order matches `transformImage`: rotation, crop, then flips. The result
+ * is the element that automated operations (trimming, feature analysis) should
+ * inspect, using the same coordinate space as `TransformOptions.crop`.
+ */
+export async function renderTransformedImage(
+  source: HTMLImageElement | HTMLCanvasElement | ImageBitmap | ImageData,
+  options: Pick<TransformOptions, "rotation" | "crop" | "flipH" | "flipV"> = {},
+): Promise<ImageData> {
+  let canvas = await sourceToCanvas(source);
+
+  if (options.rotation) {
+    canvas = rotateCanvas(canvas, options.rotation);
+  }
+
+  if (options.crop) {
+    canvas = cropCanvas(canvas, options.crop);
+  }
+
+  if (options.flipH || options.flipV) {
+    canvas = flipCanvas(canvas, !!options.flipH, !!options.flipV);
   }
 
   const ctx = canvas.getContext("2d")!;
@@ -423,6 +580,68 @@ export function trimWhitespace(
   return {
     imageData: extractRegion(imageData, trimmed),
     trimmed,
+  };
+}
+
+/**
+ * Calculate the crop rect that trims whitespace from a transformed image.
+ *
+ * The source is first rotated/cropped/flipped exactly like the print pipeline,
+ * so content bounds are measured on the transformed element instead of on the
+ * original image. The returned rect is in rotated crop coordinates and can be
+ * passed straight to `TransformOptions.crop`; any existing crop is preserved
+ * and only refined.
+ */
+export async function calculateTrimmedCrop(
+  source: HTMLImageElement | HTMLCanvasElement | ImageBitmap | ImageData,
+  options: TrimOptions = {},
+): Promise<Rect> {
+  const {
+    rotation = 0,
+    crop,
+    flipH = false,
+    flipV = false,
+    processing,
+    threshold = 250,
+  } = options;
+
+  const transformed = await renderTransformedImage(source, {
+    rotation,
+    crop,
+    flipH,
+    flipV,
+  });
+
+  // Apply the same {brightness, contrast, gamma, invert, threshold} pipeline
+  // used for printing so the detected bounds match the printed result. Keep
+  // the transformed dimensions by processing at the current width, and use
+  // simple thresholding here because dithering does not change the bounds.
+  const detectionImage = processing
+    ? await processImage(transformed, {
+        ...processing,
+        targetWidth: transformed.width,
+        dither: "threshold",
+      })
+    : transformed;
+
+  const { trimmed } = trimWhitespace(detectionImage, threshold);
+
+  // Flips happen after cropping in the print pipeline, so map the detected
+  // bounds back to the pre-flip crop space before composing the existing crop.
+  let trimmedX = trimmed.x;
+  let trimmedY = trimmed.y;
+  if (flipH) {
+    trimmedX = transformed.width - trimmed.x - trimmed.width;
+  }
+  if (flipV) {
+    trimmedY = transformed.height - trimmed.y - trimmed.height;
+  }
+
+  return {
+    x: (crop?.x ?? 0) + trimmedX,
+    y: (crop?.y ?? 0) + trimmedY,
+    width: trimmed.width,
+    height: trimmed.height,
   };
 }
 
